@@ -1,0 +1,23 @@
+# IntelliJ / IDE
+.idea/
+*.iml
+
+# Java / Maven build output
+target/
+
+# Local runtime output
+*.log
+audit_log.txt
+
+# Local secrets and database files
+db.properties
+database/
+
+# Archives and copied/extracted project folders
+*.zip
+SmartInventory_CPP_extracted/
+bankguard_ai_refactor_work/
+bankguard_fx_structurenew/
+bankguard_fx_structurenew_3/
+bankguard_major_refactor_source/
+certificate_mockup_output/

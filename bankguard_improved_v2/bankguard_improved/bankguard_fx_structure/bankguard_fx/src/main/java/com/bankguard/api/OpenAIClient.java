@@ -1,0 +1,57 @@
+package com.bankguard.api;
+
+import com.bankguard.config.AppConfig;
+import com.bankguard.dto.PredictionDTO;
+import com.bankguard.model.Transaction;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+public class OpenAIClient implements AIService {
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final PromptBuilder prompts = new PromptBuilder();
+    private final AIResponseParser parser = new AIResponseParser();
+
+    @Override
+    public CompletableFuture<PredictionDTO> analyze(Transaction transaction) {
+        if (AppConfig.openAiKey().isBlank()) {
+            return CompletableFuture.completedFuture(PredictionDTO.unavailable(AppConfig.missingAiMessage()));
+        }
+        return CompletableFuture.supplyAsync(() -> call(transaction, 1));
+    }
+
+    private PredictionDTO call(Transaction t, int attempt) {
+        try {
+            Map<String, Object> payload = Map.of(
+                    "model", AppConfig.openAiModel(),
+                    "temperature", 0.1,
+                    "response_format", Map.of("type", "json_object"),
+                    "messages", List.of(
+                            Map.of("role", "system", "content", "Return strict JSON only. You are a fraud analyst for a bank."),
+                            Map.of("role", "user", "content", prompts.build(t))
+                    )
+            );
+            HttpRequest request = HttpRequest.newBuilder(URI.create("https://api.openai.com/v1/chat/completions"))
+                    .timeout(Duration.ofSeconds(25))
+                    .header("Authorization", "Bearer " + AppConfig.openAiKey())
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload)))
+                    .build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 500 && attempt < 3) return call(t, attempt + 1);
+            if (response.statusCode() >= 300) return PredictionDTO.unavailable("OpenAI API error HTTP " + response.statusCode());
+            return parser.parse(parser.openAiContent(response.body()));
+        } catch (Exception ex) {
+            if (attempt < 3) return call(t, attempt + 1);
+            return PredictionDTO.unavailable("OpenAI API failure: " + ex.getMessage());
+        }
+    }
+}
